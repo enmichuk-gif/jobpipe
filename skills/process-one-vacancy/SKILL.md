@@ -11,7 +11,7 @@ Use this skill when the user forwards one vacancy message, vacancy text, or a li
 
 Create the directories when needed. Store all paths relative to the repository root.
 
-- `data/messages/<stem>.txt` — original user message, exactly as received.
+- `data/process-one-vacancy-messages/<stem>.txt` — original user message, exactly as received.
 - `data/raw/<stem>.<ext>` — original response/file returned for the vacancy URL, saved unchanged (for example, `.html` or `.pdf`). For user-supplied vacancy text without a URL, save that text as `.txt`.
 - `data/cleaned/<stem>.txt` — vacancy text extracted from the raw response and cleaned of markup/layout noise without summarizing or changing its meaning. This is the text used for parsing.
 - `data/parsed/<stem>.json` — structured vacancy JSON, written after successful parsing and before calling MCP.
@@ -21,7 +21,7 @@ Use a stable sanitized source plus external vacancy ID as the base `<stem>` when
 
 ## Required processing order
 
-1. **Message:** save the user's original message unchanged to `data/messages/<stem>.txt`. If this write fails, stop and attempt a standard failure record with `failed_step: "message_save"`.
+1. **Message:** save the user's original message unchanged to `data/process-one-vacancy-messages/<stem>.txt`. If this write fails, stop and attempt a standard failure record with `failed_step: "message_save"`.
 2. **Load:** if the message includes a vacancy URL, retrieve the URL response or downloadable source file using an available fetch/browser tool. Preserve the actual response body/file when the tool exposes it. For HTML, save the response as `.html`; for PDF, save the bytes as `.pdf`; for other formats, use the actual format's extension. For hh.ru, open the exact vacancy URL in the in-app browser (`cua_repl`) and verify the vacancy content is present. In browser automation, use only APIs actually documented and available in that session. Do not assume `fetch` exists inside a page evaluation context, and do not retry an unavailable API as if it were a source failure. Do not interact with response, login, phone, or application controls. If the message contains vacancy text without a link, that text is the source. A load error stops this attempt and is recorded; a later retry starts again from the original message/URL and fetches anew.
 3. **Raw:** save the complete source response/file unchanged to `data/raw/<stem>.<ext>` before extracting text. Do not rewrite, clean, summarize, translate, or convert the raw artifact. If the fetch/browser tool exposes only rendered page text or a DOM snapshot, it may be saved unchanged as a clearly labeled `.txt` or `.dom.html` capture (never describe it as the original HTTP response); extract `input` from that saved capture and record the real file paths. If no source content or capture can be obtained or saved, stop and create the standard failure record. Never mark a stage successful based only on what was visible before it was saved.
 4. **Input text:** extract vacancy text from the saved raw artifact and write the cleaned text to `data/cleaned/<stem>.txt`. For HTML, remove markup and page chrome while preserving vacancy wording and structure; for PDF, extract its text while preserving wording and section structure. Do not summarize, translate, or invent content. If no reliable text can be extracted, treat it as an extraction failure. If extraction or saving the cleaned text fails, stop and create the standard failure record.
@@ -32,7 +32,7 @@ Use a stable sanitized source plus external vacancy ID as the base `<stem>` when
    - Populate `requirements.must_have` from explicit requirements in the vacancy (experience, skills, qualifications, responsibilities that are stated as necessary); populate `requirements.nice_to_have` only from explicitly preferred or optional criteria. Include named key skills when present. Do not turn employer promises or role duties into candidate requirements, and do not infer requirements from the title alone. If the source states none, use empty arrays.
    - Keep employer identity as stated in the employer field, even when the vacancy text describes a product brand separately. Do not merge the brand into the company name. Preserve salary, currency, employment type, schedule, and work format distinctly when the source provides them; represent multiple allowed work formats without implying only one.
    - Before saving, compare every populated field against the cleaned text. In particular, verify title, employer, location, salary bounds/currency, work format, description, and requirements. `description` should contain vacancy-authored content, not page controls or unrelated widgets.
-6. **Parsed:** write the complete structured payload to `data/parsed/<stem>.json`. Its `raw` and `raw_text` values must contain the cleaned text from `data/cleaned/<stem>.txt` (for database compatibility), not the raw artifact bytes. `message_file`, `raw_file`, and `input_file` hold relative paths to the original message, saved source artifact, and cleaned text respectively. Do not call MCP until this file was successfully written. If writing fails, create the standard failure record with the extracted fields and exact file error; `parsed_file` is null because the file was not saved successfully. Before MCP, verify that each path field points to the artifact it names; in particular, `input_file` must never point to `data/messages/`.
+6. **Parsed:** write the complete structured payload to `data/parsed/<stem>.json`. Its `raw` and `raw_text` values must contain the cleaned text from `data/cleaned/<stem>.txt` (for database compatibility), not the raw artifact bytes. `message_file`, `raw_file`, and `input_file` hold relative paths to the original message, saved source artifact, and cleaned text respectively. Do not call MCP until this file was successfully written. If writing fails, create the standard failure record with the extracted fields and exact file error; `parsed_file` is null because the file was not saved successfully. Before MCP, verify that each path field points to the artifact it names; in particular, `input_file` must never point to `data/process-one-vacancy-messages/`.
    - The payload keys are exactly the keys in the schema below. Do not add bookkeeping fields such as `parsed_file` to the vacancy payload. `parsed_file` belongs only in a failure record.
    - Re-read the written JSON and validate its shape and paths. Confirm `raw == raw_text == contents(data/cleaned/<stem>.txt)`, `message_file`, `raw_file`, and `input_file` point to the correct existing artifacts, and the payload identifies this source and external ID. Do not proceed to MCP if any check fails; correct the artifact or record the failure at `parsed_save`.
 7. **MCP:** call `healthcheck` and then call `ingest_vacancy` with `{ "payload": <the exact parsed object> }`. If the MCP server or its tools are unavailable, or the MCP connection/database setup is explicitly reported as missing or unconfigured, treat this as an MCP-stage failure. Do not write SQL or make duplicate decisions with an LLM.
@@ -61,7 +61,7 @@ Use this shape for the JSON file in `data/parsed/` and pass the same object to `
   "requirements": {"must_have": [], "nice_to_have": []},
   "raw": "Cleaned vacancy text extracted from the source response",
   "raw_text": "Exact copy of raw for database compatibility",
-  "message_file": "data/messages/<stem>.txt",
+  "message_file": "data/process-one-vacancy-messages/<stem>.txt",
   "raw_file": "data/raw/<stem>.html",
   "input_file": "data/cleaned/<stem>.txt",
   "status": "new"
@@ -96,7 +96,7 @@ Write `failure_reason` in Russian. It is a short factual label for the stage tha
   "requirements": {},
   "raw": null,
   "raw_text": null,
-  "message_file": "data/messages/hh-123456.txt",
+  "message_file": "data/process-one-vacancy-messages/hh-123456.txt",
   "input_file": null,
   "raw_file": null,
   "parsed_file": null,

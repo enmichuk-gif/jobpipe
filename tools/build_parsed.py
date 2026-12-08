@@ -46,7 +46,7 @@ parsed = {
     },
     "raw": input_text,
     "raw_text": input_text,
-    "message_file": f"data/messages/{STEM}.txt",
+    "message_file": f"data/process-one-vacancy-messages/{STEM}.txt",
     "raw_file": f"data/raw/{STEM}.html",
     "input_file": f"data/cleaned/{STEM}.txt",
     "status": "new",

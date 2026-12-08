@@ -8,8 +8,8 @@ STEM = "hh-140152921"
 ROOT = Path(__file__).resolve().parents[1]
 
 parsed_path = ROOT / "data" / "parsed" / f"{STEM}.json"
-input_path = ROOT / "data" / "input" / f"{STEM}.txt"
-message_path = ROOT / "data" / "messages" / f"{STEM}.txt"
+input_path = ROOT / "data" / "cleaned" / f"{STEM}.txt"
+message_path = ROOT / "data" / "process-one-vacancy-messages" / f"{STEM}.txt"
 raw_path = ROOT / "data" / "raw" / f"{STEM}.html"
 
 # ---------- Шаг 6: валидация parsed ----------
@@ -35,10 +35,10 @@ for field, path in (("message_file", message_path), ("raw_file", raw_path),
     if not path.exists():
         errors.append(f"{field} path does not exist: {path}")
 
-# input_file не должен указывать на data/messages/
+# input_file не должен указывать на data/process-one-vacancy-messages/
 inp = parsed.get("input_file", "")
-if inp.startswith("data/messages/"):
-    errors.append("input_file points to data/messages/")
+if inp.startswith("data/process-one-vacancy-messages/"):
+    errors.append("input_file points to data/process-one-vacancy-messages/")
 
 # обязательные ключи схемы
 expected_keys = {"source", "source_url", "external_id", "company", "title", "location",
