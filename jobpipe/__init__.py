@@ -1,0 +1,1 @@
+"""Jobpipe vacancy intake."""
