@@ -22,6 +22,7 @@ dist/
 *.egg
 
 /data/
+/logs/
 *.sqlite
 *.sqlite3
 *.sqlite3-wal

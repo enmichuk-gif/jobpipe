@@ -1,0 +1,155 @@
+workflow:
+  name: process-one-vacancy
+  version: 1
+  description: >-
+    Authoritative ordered procedure for processing one user-submitted vacancy.
+    The agent must complete each stage's postconditions before entering its
+    next stage. Any failed precondition or action transfers control to failure.
+
+  invariants:
+    - Create a fresh collision-safe stem and fresh artifacts for this invocation; never overwrite or reuse artifacts from another attempt.
+    - Keep all artifact paths relative to the repository root.
+    - Never continue downstream after a stage fails.
+    - A stage counts as successful only after its declared output exists and its postconditions pass.
+    - Preserve all artifacts successfully written in this invocation, including parsed JSON after an MCP failure.
+    - Never send an application or Telegram message.
+    - Never transfer a parsed payload by printing the complete JSON to shell output; retain the parsed object in process or use the file-reading MCP runner.
+
+  stages:
+    - id: message_save
+      action: Save the exact user message unchanged to data/process-one-vacancy-messages/<stem>.txt.
+      preconditions:
+        - A single vacancy message or link was submitted.
+      outputs:
+        - message_file
+      success_when:
+        - message_file exists and byte-for-byte matches the received user message.
+      next: vacancy_load
+      on_failure: failure_record
+
+    - id: vacancy_load
+      action: >-
+        If the message contains a URL, load that exact URL with an available fetch or browser tool.
+        For hh.ru, open the exact vacancy URL in the in-app browser via cua_repl and verify the
+        vacancy content is present. Use only APIs documented and available in the active session.
+        If no URL is present, use the user-supplied vacancy text as the source.
+      constraints:
+        - Do not assume fetch exists inside page evaluation or retry an unavailable API as if it were a source failure.
+        - Do not interact with application, response, login, or phone controls.
+        - A load error ends this attempt; a later retry starts again from the original message or URL.
+      requires:
+        - message_save succeeded.
+      outputs:
+        - source_response_or_user_text
+      success_when:
+        - Vacancy source content is available and identifies the vacancy sufficiently to proceed.
+      next: raw_save
+      on_failure: failure_record
+
+    - id: raw_save
+      action: >-
+        Save the complete source response or file unchanged to data/raw/<stem>.<actual-extension>.
+        If only rendered text or a DOM snapshot is exposed, save that capture unchanged with an
+        accurate .txt or .dom.html extension and do not describe it as the original HTTP response.
+      requires:
+        - vacancy_load succeeded.
+      outputs:
+        - raw_file
+      success_when:
+        - raw_file exists and exactly matches the source response, file, or captured representation obtained.
+      next: input_extract
+      on_failure: failure_record
+
+    - id: input_extract
+      action: >-
+        Extract vacancy-authored text from the saved raw_file and save it to
+        data/cleaned/<stem>.txt. Remove unrelated page chrome while preserving the vacancy's
+        wording, punctuation, section structure, and paragraph boundaries.
+      constraints:
+        - Derive text only from the saved raw_file, never from an unsaved browser view.
+        - Do not summarize, translate, or invent content.
+        - Remove response/login/phone prompts, privacy notices, employer-question widgets, map controls, navigation, and repeated headers/footers.
+        - Retain employer-authored benefits, disclaimers, and application instructions.
+      requires:
+        - raw_save succeeded.
+      outputs:
+        - input_file
+      success_when:
+        - input_file exists and contains reliable readable vacancy text with section boundaries preserved.
+      next: parse
+      on_failure: failure_record
+
+    - id: parse
+      action: Parse only data/cleaned/<stem>.txt into the vacancy payload defined in SKILL.md.
+      constraints:
+        - Extract faithfully; do not invent missing values.
+        - requirements.must_have contains explicit necessary criteria only; requirements.nice_to_have contains explicit optional criteria only.
+        - Keep company and product brand distinct; preserve salary, currency, employment type, schedule, and work format distinctly.
+        - Compare every populated field against input_file before saving.
+      requires:
+        - input_extract succeeded.
+        - Text is sufficient to identify and describe the vacancy.
+      outputs:
+        - parsed_payload_in_memory
+      success_when:
+        - Payload identifies the vacancy and conforms to the schema in SKILL.md.
+      next: parsed_save
+      on_failure: failure_record
+
+    - id: parsed_save
+      action: Save the complete payload to data/parsed/<stem>.json.
+      constraints:
+        - Payload keys must exactly match the schema in SKILL.md; do not add bookkeeping keys.
+        - raw and raw_text must both exactly equal the contents of input_file.
+        - message_file, raw_file, and input_file must point to the correct existing artifacts.
+        - input_file must point to data/cleaned/, never the messages directory.
+      requires:
+        - parse succeeded.
+      outputs:
+        - parsed_file
+      success_when:
+        - parsed_file exists, can be reread, and its shape, values, and artifact paths validate.
+      next: mcp_healthcheck
+      on_failure: failure_record
+
+    - id: mcp_healthcheck
+      action: Call the jobpipe MCP healthcheck tool.
+      requires:
+        - parsed_save succeeded.
+      success_when:
+        - healthcheck returns a successful result.
+      next: mcp_ingest
+      on_failure: failure_record
+
+    - id: mcp_ingest
+      action: >-
+        Call ingest_vacancy with {"payload": <the exact parsed object saved in parsed_file>}.
+        Use the in-memory object when available; otherwise run
+        python tools/run_mcp.py data/parsed/<stem>.json so the file is read and sent
+        within one process without shell-output transfer.
+      constraints:
+        - Never print the complete parsed JSON to a shell and copy it into an MCP call.
+        - If local validation or file handoff fails before ingest_vacancy is called, record the exact failed tool/runner and its returned error; do not report a database rejection.
+      requires:
+        - mcp_healthcheck succeeded.
+      success_when:
+        - The current ingest_vacancy response contains ok: true and vacancy_id.
+      next: success
+      on_failure: failure_record
+
+    - id: success
+      action: Keep parsed_file in place and report vacancy_id to the user.
+      terminal: true
+
+    - id: failure_record
+      action: >-
+        Stop downstream work and create/update data/failed/<stem>.json using the failure schema
+        in SKILL.md. Set failed_step to the failed stage and last_successful_step to the furthest
+        stage whose postconditions passed. Preserve all artifacts written in this attempt and
+        reference only paths that were successfully written in this attempt.
+      constraints:
+        - Map last_successful_step to the schema values in SKILL.md: message_save=message_saved, vacancy_load=vacancy_loaded, raw_save=raw_saved, input_extract=input_saved, and parsed_save=mapped to parsed_saved only when its saved-file checks passed. For parse or parsed_save failures before a valid parsed file exists, use input_saved. For mcp_healthcheck and mcp_ingest failures, use parsed_saved.
+        - For unavailable/missing MCP tooling or configuration, use the specific failure_reason prescribed in SKILL.md.
+        - If no tool returned an error, error_source and error_message are null; never fabricate error text.
+        - If the failure record cannot be saved, report that filesystem error and the last artifact saved.
+      terminal: true

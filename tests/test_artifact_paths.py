@@ -14,8 +14,11 @@ class ArtifactPathTests(unittest.TestCase):
 
         self.assertIn(f'data/{MESSAGE_DIR}/{{STEM}}.txt', build_parsed)
         self.assertIn(f'data/{CLEANED_DIR}/{{STEM}}.txt', build_parsed)
-        self.assertIn(f'"{MESSAGE_DIR}" / f"{{STEM}}.txt"', run_mcp)
-        self.assertIn(f'"{CLEANED_DIR}" / f"{{STEM}}.txt"', run_mcp)
+        self.assertIn('parser.add_argument("parsed_file"', run_mcp)
+        self.assertIn('artifact_path("message_file")', run_mcp)
+        self.assertIn('artifact_path("input_file")', run_mcp)
+        self.assertIn('artifact_path("raw_file")', run_mcp)
+        self.assertIn('session.call_tool("ingest_vacancy", {"payload": parsed})', run_mcp)
 
     def test_instructions_use_renamed_message_and_cleaned_directories(self):
         files = [

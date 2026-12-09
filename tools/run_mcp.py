@@ -1,20 +1,37 @@
 import asyncio
+import argparse
 import json
-import os
 import sys
 from pathlib import Path
 
-STEM = "hh-140152921"
 ROOT = Path(__file__).resolve().parents[1]
 
-parsed_path = ROOT / "data" / "parsed" / f"{STEM}.json"
-input_path = ROOT / "data" / "cleaned" / f"{STEM}.txt"
-message_path = ROOT / "data" / "process-one-vacancy-messages" / f"{STEM}.txt"
-raw_path = ROOT / "data" / "raw" / f"{STEM}.html"
+parser = argparse.ArgumentParser(description="Validate and ingest one parsed vacancy via MCP.")
+parser.add_argument("parsed_file", help="Path to a parsed vacancy JSON, relative to the repository root or absolute")
+args = parser.parse_args()
+parsed_path = Path(args.parsed_file)
+if not parsed_path.is_absolute():
+    parsed_path = ROOT / parsed_path
+parsed_path = parsed_path.resolve()
+
+
+def artifact_path(field: str) -> Path:
+    value = parsed.get(field)
+    if not isinstance(value, str) or not value:
+        raise ValueError(f"{field} must be a non-empty artifact path")
+    path = (ROOT / value).resolve()
+    if not path.is_relative_to(ROOT):
+        raise ValueError(f"{field} points outside the repository")
+    return path
 
 # ---------- Шаг 6: валидация parsed ----------
-parsed = json.loads(parsed_path.read_text(encoding="utf-8"))
-input_text = input_path.read_text(encoding="utf-8")
+if not parsed_path.is_relative_to(ROOT):
+    raise ValueError("parsed_file must be inside the repository")
+parsed = json.loads(parsed_path.read_text(encoding="utf-8-sig"))
+input_path = artifact_path("input_file")
+message_path = artifact_path("message_file")
+raw_path = artifact_path("raw_file")
+input_text = input_path.read_text(encoding="utf-8-sig")
 
 errors = []
 
@@ -25,13 +42,10 @@ if parsed.get("raw_text") != input_text:
     errors.append("raw_text != contents(data/cleaned)")
 
 # пути должны указывать на существующие артефакты этого запуска
-def norm(p: Path) -> str:
-    return p.relative_to(ROOT).as_posix()
-
 for field, path in (("message_file", message_path), ("raw_file", raw_path),
                     ("input_file", input_path)):
-    if parsed.get(field) != norm(path):
-        errors.append(f"{field} != {norm(path)}")
+    if parsed[field] != path.relative_to(ROOT).as_posix():
+        errors.append(f"{field} does not match the normalized artifact path")
     if not path.exists():
         errors.append(f"{field} path does not exist: {path}")
 
@@ -54,22 +68,22 @@ if missing:
 if not any(parsed.get(k) for k in ("title", "description", "raw", "raw_text")):
     errors.append("title/description/raw/raw_text are all empty")
 
-print("=== Validation ===")
 if errors:
-    print("FAIL:")
-    for e in errors:
-        print(" -", e)
-    sys.exit(1)
-print("OK: parsed valid; raw == raw_text == input; all paths correct")
+    raise ValueError("Parsed payload validation failed: " + "; ".join(errors))
+print(f"Validated {parsed_path.relative_to(ROOT).as_posix()}")
 
 # ---------- Шаг 7: MCP ----------
 from mcp.client.stdio import stdio_client, StdioServerParameters
 
-server_params = StdioServerParameters(
-    command=str(ROOT / ".venv" / "Scripts" / "jobpipe-mcp.exe"),
-    args=[],
-    cwd=str(ROOT),
-)
+windows_entry = ROOT / ".venv" / "Scripts" / "jobpipe-mcp.exe"
+if windows_entry.exists():
+    server_params = StdioServerParameters(command=str(windows_entry), args=[], cwd=str(ROOT))
+else:
+    server_params = StdioServerParameters(
+        command=sys.executable,
+        args=["-m", "jobpipe.mcp_server"],
+        cwd=str(ROOT),
+    )
 
 async def main():
     async with stdio_client(server_params) as (read, write):
@@ -78,20 +92,45 @@ async def main():
             await session.initialize()
 
             hc = await session.call_tool("healthcheck", {})
-            print("=== healthcheck ===")
-            print(hc)
+            if not response_ok(hc):
+                raise RuntimeError(f"healthcheck did not return ok: true: {response_summary(hc)}")
 
             ing = await session.call_tool("ingest_vacancy", {"payload": parsed})
-            print("=== ingest_vacancy ===")
-            print(ing)
+            print(response_summary(ing))
 
             return ing
 
+
+def response_data(result):
+    structured = getattr(result, "structuredContent", None)
+    if isinstance(structured, dict):
+        return structured
+    for item in getattr(result, "content", []) or []:
+        text = getattr(item, "text", None)
+        if text:
+            try:
+                data = json.loads(text)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(data, dict):
+                return data
+    return {}
+
+
+def response_ok(result):
+    return not getattr(result, "isError", False) and response_data(result).get("ok") is True
+
+
+def response_summary(result):
+    data = response_data(result)
+    if data:
+        return json.dumps(data, ensure_ascii=False)
+    return " ".join(getattr(item, "text", "") for item in getattr(result, "content", []) or [])
+
 if __name__ == "__main__":
-    result = asyncio.run(main())
-    # Success only if ingest_vacancy returned ok: true
-    ok = False
-    if isinstance(result, dict):
-        # MCP call_tool returns structured content; inspect
-        print("RESULT_TYPE:", type(result))
-    sys.exit(0 if ok else 0)
+    try:
+        result = asyncio.run(main())
+        sys.exit(0 if response_ok(result) and response_data(result).get("vacancy_id") else 1)
+    except Exception as exc:
+        print(f"MCP ingestion failed: {exc}", file=sys.stderr)
+        sys.exit(1)
