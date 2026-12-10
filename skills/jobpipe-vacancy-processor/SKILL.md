@@ -39,8 +39,10 @@ There is at least one `.txt` file in `data/input-messages/` that has not yet bee
 7. **Filename rule**: `{source}_{company}_{title}_{grade}_{link_id}.json` — include only fields that are filled; skip empty ones (never use `unknown`). `link_id` keeps hyphens (UUIDs).
 8. **Idempotency**: same vacancy from the same source → same filename; re-processing overwrites the same file.
 9. Create `data/input/`, `data/input-messages/processed/`, `data/input-messages/failed/` if missing.
-10. If all vacancies extracted successfully → move the source message to `data/input-messages/processed/`.
-11. If extraction fails → move to `data/input-messages/failed/`, prepend an error header line (`# ERROR: <reason>\n# RETRY: 0\n\n`) and add `"retry": 0` to the card.
+10. Write a processing result header at the top of the source message (before its existing content):
+    - If zero vacancies were extracted and this is not an error (message is not a vacancy, e.g. a resume/CV, digest without jobs, or casual text): header line `# Результат: не вакансия — в сообщении не найдено вакансий`. Move the message to `data/input-messages/processed/`.
+    - If one or more vacancies were extracted: header lines `# Результат: успешно обработано — извлечено N вакансий(и)` followed by `# Созданные файлы:` with one line per created JSON card (`- <filename>`). Move the message to `data/input-messages/processed/`.
+11. If extraction fails (parser error, missing required fields, file write error, etc.): move to `data/input-messages/failed/`, prepend an error header line (`# ERROR: <reason>\n# RETRY: 0\n\n`) and add `"retry": 0` to the card.
 
 ## Output example
 
