@@ -53,6 +53,11 @@ def validate_payload(payload: dict) -> dict:
     requirements = clean.get("requirements", {})
     if not isinstance(requirements, (dict, list, str)):
         raise ValueError("requirements must be an object, array, or string")
+    responsibilities = clean.get("responsibilities")
+    if responsibilities is None:
+        clean["responsibilities"] = []
+    elif not isinstance(responsibilities, list) or not all(isinstance(r, str) for r in responsibilities):
+        raise ValueError("responsibilities must be an array of strings")
     for field in ("salary_from", "salary_to"):
         value = clean.get(field)
         if value is not None:
@@ -94,23 +99,25 @@ def ingest_vacancy(conn: sqlite3.Connection, payload: dict) -> dict:
     now = utcnow()
     requirements = item.get("requirements", {})
     requirements_json = requirements if isinstance(requirements, str) else json.dumps(requirements, ensure_ascii=False)
+    responsibilities = item.get("responsibilities", [])
+    responsibilities_json = json.dumps(responsibilities, ensure_ascii=False)
     raw_json = json.dumps(item, ensure_ascii=False, sort_keys=True)
     conn.execute("""INSERT INTO vacancies (
       id,dedupe_key,source,source_url,external_id,company,title,location,work_format,
-      salary_from,salary_to,currency,description,requirements_json,raw_text,
+      salary_from,salary_to,currency,description,responsibilities_json,requirements_json,raw_text,
       raw_payload_json,status,created_at,updated_at)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
       ON CONFLICT(dedupe_key) DO UPDATE SET
       source=excluded.source,source_url=excluded.source_url,external_id=excluded.external_id,
       company=excluded.company,title=excluded.title,location=excluded.location,
       work_format=excluded.work_format,salary_from=excluded.salary_from,salary_to=excluded.salary_to,
       currency=excluded.currency,description=excluded.description,
-      requirements_json=excluded.requirements_json,raw_text=excluded.raw_text,
+      responsibilities_json=excluded.responsibilities_json,requirements_json=excluded.requirements_json,raw_text=excluded.raw_text,
       raw_payload_json=excluded.raw_payload_json,updated_at=excluded.updated_at""",
       (vacancy_id,key,item["source"],item.get("source_url"),item.get("external_id"),
        item.get("company"),item.get("title"),item.get("location"),item.get("work_format"),
        item.get("salary_from"),item.get("salary_to"),item.get("currency"),
-       item.get("description"),requirements_json,item.get("raw", item.get("raw_text")),raw_json,
+       item.get("description"),responsibilities_json,requirements_json,item.get("raw", item.get("raw_text")),raw_json,
        item.get("status","new"),now,now))
     conn.commit()
     row = conn.execute("SELECT id,dedupe_key,status,created_at,updated_at FROM vacancies WHERE dedupe_key=?", (key,)).fetchone()

@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS vacancies (
     salary_to REAL,
     currency TEXT,
     description TEXT,
+    responsibilities_json TEXT NOT NULL DEFAULT '[]',
     requirements_json TEXT NOT NULL DEFAULT '{}',
     raw_text TEXT,
     raw_payload_json TEXT NOT NULL,

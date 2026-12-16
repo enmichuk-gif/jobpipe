@@ -7,6 +7,13 @@ description: Process one user-submitted vacancy from scratch in order: save a ne
 
 Use this skill when the user forwards one vacancy message, vacancy text, or a link and asks to process it.
 
+## Источник обработки (обязательно перед шагом Message)
+
+Источник вакансии определяется только из текущего вызова и не берётся из артефактов прошлых запусков:
+- Если в сообщении есть ссылка на вакансию или текст вакансии — обрабатываем именно её; файл запуска содержит текст сообщения.
+- Если сообщение не содержит ссылки и текста — режим очереди: взять старейший `*.json` напрямую в `data/input/` (не заходить во вложенные папки), переместить его в `data/input/done/<имя>.json` (создать папку при необходимости, не перезаписывать существующий), извлечь `link` из карточки, сохранить файл запуска с относительным путём к перемещённой карточке: `data/input/done/<имя>.json`. Далее обрабатывать по извлечённой ссылке как `source_url`.
+- Запрещено подставлять ссылку, `<stem>` или артефакты из старых файлов в `data/process-one-vacancy-messages/`, `data/raw/`, `data/cleaned/`, `data/parsed/` от предыдущих попыток. Каждый запуск создаёт новые артефакты с collision-safe суффиксом к базовому `<stem>`.
+
 ## Directories
 
 Create the directories when needed. Store all paths relative to the repository root.
@@ -18,6 +25,17 @@ Create the directories when needed. Store all paths relative to the repository r
 - `data/failed/<stem>.json` — a failure record in the standard schema below, for any failure before MCP confirms success.
 
 Use a stable sanitized source plus external vacancy ID as the base `<stem>` when available; otherwise use a short hash of the original message. For every invocation, create a new file for each stage reached (message, raw, input, parsed), adding a collision-safe suffix to the base name as needed. Never overwrite prior files. A reprocessing attempt starts from the original message or URL and must not reuse artifacts from an earlier attempt, even if they appear complete or valid. This applies to both first-time processing and retrying a failed vacancy. The only persisted state reused from a failed card is its identity/source metadata and retry bookkeeping, not its stage artifacts.
+
+## Режим без входного параметра: обработка очереди data/input
+
+Если в сообщении пользователя нет ссылки на вакансию и нет текста вакансии (входной параметр не передан), скилл переходит в режим обработки очереди карточек вакансий:
+
+1. Найти все файлы `*.json` напрямую в `data/input/` (не заходить во вложенные папки). Если файлов нет — сообщить: `В папке data/input нет карточек вакансий.` и остановиться.
+2. Выбрать ровно одну карточку: файл с самой старой датой изменения (st_mtime). При равных датах — по имени файла без учёта регистра.
+3. Перед обработкой переместить выбранную карточку из `data/input/` в `data/input/done/<имя файла>.json` (не копировать). Создать `data/input/done/` при необходимости. Проверить, что файл больше не находится в `data/input/` — его исходное местоположение должно быть пустым. Все дальнейшие ссылки на карточку в этом вызове ведут на перемещённый файл в `data/input/done/`. Если в `data/input/done/` уже существует файл с таким именем, не перезаписывать его — добавить коллизионно-безопасный суффикс к имени. Базовый `<stem>` — имя файла карточки без расширения. Обрабатывать только эту карточку в текущем вызове, затем остановиться.
+4. Прочитать карточку как JSON. Извлечь ссылку на вакансию из поля `link`.
+5. Если поле `link` отсутствует, пустое или не является абсолютным http(s)-URL — ошибочная ситуация. Создать файл запуска `data/process-one-vacancy-messages/<stem>.txt`, содержащий относительный путь к карточке: `data/input/done/<имя файла>.json`. Затем создать карточку неудачной обработки `data/failed/<stem>.json` по стандартной схеме failure record: `status: "failed"`, `retry: 0`, `failed_step: "vacancy_load"`, `last_successful_step: "message_saved"`, `failure_reason` пишите по-русски как краткую фактическую метку (например: `В карточке вакансии не найдена ссылка на вакансию (поле link отсутствует или пустое).`), `error_source` и `error_message` равны `null` (ни один инструмент или сервис не возвращал ошибку), `failed_at` — текущая метка ISO 8601. Заполните `source`, `source_url`, `external_id` из карточки, где они есть; остальные поля по схеме failure record — `null` или `{}`. Сохраните уже созданный файл запуска; MCP не вызывать.
+6. Если ссылка извлечена успешно — создать файл запуска `data/process-one-vacancy-messages/<stem>.txt`, содержащий относительный путь к карточке вакансии: `data/input/done/<имя файла>.json`. Затем обработать вакансию по основной логике скилла, начиная со шага **Load**, используя извлечённую ссылку как `source_url`. Сохранять артефакты каждого достинутого этапа (message, raw, input, parsed) с collision-safe суффиксом к базовому `<stem>`, не перезаписывая существующие файлы. Базовый `<stem>` — имя файла карточки без расширения.
 
 ## Required processing order
 
@@ -58,6 +76,7 @@ Use this shape for the JSON file in `data/parsed/` and pass the same object to `
   "salary_to": 0,
   "currency": "...",
   "description": "...",
+  "responsibilities": [...],
   "requirements": {"must_have": [], "nice_to_have": []},
   "raw": "Cleaned vacancy text extracted from the source response",
   "raw_text": "Exact copy of raw for database compatibility",
@@ -93,6 +112,7 @@ Write `failure_reason` in Russian. It is a short factual label for the stage tha
   "salary_to": null,
   "currency": null,
   "description": null,
+  "responsibilities": [],
   "requirements": {},
   "raw": null,
   "raw_text": null,

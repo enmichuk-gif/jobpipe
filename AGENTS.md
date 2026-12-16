@@ -1,5 +1,9 @@
 # Instructions for coding agents
 
+## Язык ответов
+
+Все ответы пользователям — всегда на русском языке, независимо от языка вопроса. Пишите по-русски, даже если пользователь спрашивает на другом языке.
+
 ## Tests
 
 - When asked to write or change tests, use Python's standard-library `unittest` framework, matching the existing tests. Test modules must be discoverable as `test_*.py`; test classes should inherit from `unittest.TestCase`, and test methods should start with `test_`.
