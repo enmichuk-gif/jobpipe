@@ -31,5 +31,7 @@ dist/
 *.db-wal
 *.db-shm
 
-/docs/
-TODO.md
+/docs/TODO.md
+
+/resumes/
+/config/
